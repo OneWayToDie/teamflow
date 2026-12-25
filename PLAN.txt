@@ -1,0 +1,255 @@
+TEAMFLOW — АКТУАЛЬНЫЙ ПЛАН РАБОТ (сверяться перед каждым этапом)
+================================================================
+Файл: PLAN.txt
+Обновлён: 2026-12-24
+Порядок использования: перед началом фазы смотреть статус [x]/[ ],
+после завершения — отметить [x], проверить критерий и зафиксировать результат.
+
+
+1. ТОЧКА ОТСЧЁТА (проверенные факты)
+------------------------------------
+[x] Docker Desktop + PostgreSQL 16 в контейнере teamflow-db-1, volume pgdata,
+    healthcheck pg_isready. Подъём одной командой: pnpm db:up.
+[x] Next.js 16.5.3 (App Router, TypeScript, Tailwind v4, PostCSS, Turbopack).
+    next.config.ts: cacheComponents: true, partialPrefetching: true.
+[x] Prisma 8.0.1: prisma.config.ts, src/prisma/contract.prisma,
+    @prisma/orm-postgres, таблица "User", миграция migrations/app/20261224T1557_init,
+    3 пользователя в seed (alice/bob/carol@example.com).
+[x] Вертикальный срез: /users читает PostgreSQL через Server Component,
+    SQL виден в логах (middleware sqlLogger в src/prisma/db.ts), pnpm db:studio
+    открывается на http://localhost:5555.
+[x] Установлены lucide-react, @tailwindcss/postcss, tsx, @tailwindcss/turbopack.
+[x] Исправлено: postcss.config.mjs (пустой файл → PostCSS config is undefined),
+    убран turbopack.rules из next.config.ts, .vs/ добавлен в .gitignore,
+    ThemeToggle.tsx исправлен под react-hooks/set-state-in-effect,
+    eslint.config.mjs игнорирует сгенерированные Prisma файлы.
+    Проверки: pnpm lint = 0 ошибок, pnpm exec tsc --noEmit = 0 ошибок.
+[x] Структура маршрутов: src/app/(app)/layout.tsx (Sidebar + Topbar),
+    (app)/boards/[boardId]/page.tsx, (app)/users/page.tsx,
+    src/lib/types.ts, src/lib/mock-data.ts, src/lib/prisma.ts,
+    src/components/layout/{Sidebar,Topbar,ThemeToggle}.tsx.
+
+ВАНИМАНИЕ: расхождения со старым черновиком плана
+- postcss.config.mjs УЖЕ исправлен, очистка .next не требуется.
+- В globals.css НЕТ @custom-variant dark, а ThemeToggle переключает html.dark
+  → в Tailwind v4 dark: по умолчанию слушает prefers-color-scheme,
+  а не класс. Это первый дефект UI-0.
+- src/app/page.tsx ещё НЕ редиректит на /boards/product (там шаблон CNA).
+- src/components/kanban/BoardView.tsx пустой (0 строк),
+  (app)/boards/[boardId]/page.tsx показывает заглушку.
+- Комментарии в src/lib/types.ts испорчены кодировкой (не влияют на типы).
+- В Prisma 8 НЕТ команды `prisma migrate deploy`: применение = `pnpm db:migrate`.
+
+
+2. СТРАТЕГИЯ И ГРАНИЦЫ СЛОЁВ
+----------------------------
+UI-оболочка → Kanban статический → Интерактив (state) → Drag&Drop
+      ↓
+Реальные данные из Prisma (замена моков)
+      ↓
+Auth → Организации и роли → Права (visibility + Grant) → Чат (SSE) → Деплой
+
+- src/lib/types.ts: единственный контракт данных для UI.
+- src/lib/mock-data.ts: моки; при переходе на БД заменяется источник в
+  Server Component / Server Action, компоненты НЕ переписываются.
+- src/components/**: получают данные через пропсы, НЕ импортируют
+  @/lib/prisma и @prisma/orm-postgres.
+- src/app/**: серверные страницы добывают данные и передают в UI.
+- "use client" только на интерактивных листьях (тема, доска, модалки, чат).
+- Динамические серверные страницы при cacheComponents: true вызывают
+  await connection() внутри <Suspense> (образец: (app)/users/page.tsx).
+- Один dev-сервер: .next/dev/lock общий для всех next dev.
+
+
+3. ВИЗУАЛЬНАЯ СИСТЕМА (Vercel / Linear)
+---------------------------------------
+Фон:            white / neutral-950 (dark)
+Поверхности:    neutral-50 / neutral-900/40 (колонки, шапки, сайдбар)
+Бордеры:        1px solid neutral-200 / neutral-800, без тяжёлых теней
+Текст:          neutral-900 / neutral-100; вторичный neutral-500
+Шрифты:         Geist (UI) + Geist Mono (ID, даты, бейджи)
+Акцент:         чёрная/белая кнопка + emerald-500 точка статуса
+Радиусы:        rounded-md (кнопки/карточки), rounded-lg (панели)
+Иконки:         lucide-react, stroke 1.5px
+Тёмная тема:    @custom-variant dark (&:where(.dark, .dark *)); в globals.css
+
+
+4. ФАЗЫ ИНТЕРФЕЙСА (UI)
+-----------------------
+[x] UI-0 — довести каркас
+    1) src/app/globals.css: добавить @custom-variant dark (&:where(.dark, .dark *));
+    2) src/app/page.tsx: redirect("/boards/product") из next/navigation
+    3) Sidebar/Topbar довести до состава:
+       Sidebar: логотип «T» + TeamFlow, переключатель workspace (мок),
+                секции Workspace (Boards, Chat[позже], Users(DB)),
+                Boards (список досок +), низ: точка + «POSTGRES CONNECTED».
+       Topbar: хлебные крошки, Ctrl K (визуал), New issue (визуал),
+               ThemeToggle, аватар из мока.
+    4) Починить комментарии в src/lib/types.ts (UTF-8).
+    КРИТЕРИЙ: / редиректит на /boards/product; кнопка темы реально меняет
+    dark:-стили; /users в том же стиле; pnpm lint и tsc --noEmit чисто.
+
+[x] UI-1 — статический Kanban (мок, без Prisma в компонентах)
+    - Заполнить src/components/kanban/BoardView.tsx (пропсы board: Board,
+      users: UserLite[]) → Column → CardItem.
+    - (app)/boards/[boardId]/page.tsx: убрать заглушку, передать
+      getMockBoard(boardId) + mockUsers в BoardView.
+    - Заголовок: имя, бейдж ORG (визуал), счётчики колонок/карточек.
+    - Колонки w-72–w-80 в overflow-x-auto, шапка со счётчиком и «…»,
+      карточка: метки-пилюли, заголовок, футер (комментарии, дедлайн, аватар),
+      внизу «Add card».
+    КРИТЕРИЙ: 4 колонки и карточки из mock-data.ts видны; в src/components/**
+    нет импортов @/lib/prisma или @prisma/orm-postgres.
+
+[x] UI-2 — интерактив на локальном состоянии
+    - Один Client Component на границе доски (BoardClient, "use client"),
+      пропсы = те же данные, state = Column[]. Column/CardItem остаются «глупыми».
+    - Добавить карточку,Drawer справа, редактирование заголовка/описания, удаление.
+    КРИТЕРИЙ: клики работают без БД; после F5 изменения сбрасываются;
+    нет hydration-варнингов.
+
+[x] UI-3 — Drag & Drop
+    - @dnd-kit/core + @dnd-kit/sortable: один DndContext, SortableContext
+      на колонку, onDragEnd для reorder внутри и переноса между колонками,
+      KeyboardSensor для доступности.
+    КРИТЕРИЙ: порядок/колонка меняются мышью и клавиатурой; после F5 сброс.
+
+[x] UI-4 — модалка Share/Access (визуал)
+    - visibility PRIVATE / ORG / RESTRICTED + список грантов и ролей из мока.
+    КРИТЕРИЙ: открывается из заголовка доски, не ломает Kanban.
+
+[x] UI-5 — каркас чата (без realtime)
+    - src/app/(app)/chat/[channelId]/page.tsx: каналы, лента сообщений
+      с группировкой, инпут, панель треда.
+    КРИТЕРИЙ: визуал чата готов, мок-данные.
+
+[x] UI-6 — Auth-экраны (вёрстка)
+    - src/app/(auth)/layout.tsx, /login, /register без Sidebar/Topbar,
+      центрированная карточка на тонкой сетке.
+    КРИТЕРИЙ: формы верстаются и переключаются ссылками.
+
+[x] UI-7 — настройки организации (вёрстка)
+    - src/app/(app)/settings/page.tsx: участники, роли OWNER/ADMIN/MEMBER,
+      приглашение, секция «Shared with».
+    КРИТЕРИЙ: верстка готова к подключению БД.
+
+ПРАВИЛО ПЕРЕХОДА: не начинать следующий UI-шаг, пока предыдущий
+не проверен в браузере и не отмечен [x] в этом файле.
+
+
+5. ФАЗЫ БЭКЕНДА (Ф)
+--------------------
+Общая цепочка изменения схемы в Prisma 8:
+  src/prisma/contract.prisma → pnpm contract:emit →
+  pnpm prisma migration plan --name=<имя> → pnpm db:migrate →
+  pnpm prisma migration status
+Новые ID: @onCreate(cuid(2)) (НЕ @default(cuid())).
+Мутации: Server Actions + revalidatePath.
+
+[x] Ф1 — Auth: Auth.js v5 (5.0.0-beta.32, credentials), passwordHash в User,
+    src/proxy.ts для защиты (app) [в Next 16 middleware.ts переименован
+    в proxy.ts], сессия + Sign out в Topbar, Server Action registerUser.
+    Совместимость проверена: peerDependencies next-auth@beta разрешают
+    Next ^16 и React ^19; @auth/prisma-adapter НЕ нужен (Prisma 8,
+    JWT-сессия + прямой запрос через db.orm.public.User).
+[ ] Ф2 — Организации и роли: Organization, Membership(role), приглашения
+    по токену, Server Actions.
+[ ] Ф3 — Реальные Board, Column, Card в Prisma 8: замена getMockBoard
+    на db.orm.public.Board... без изменения src/components/**.
+[ ] Ф4 — Права и шаринг: visibility + Grant + can(user, action, resource)
+    как чистая функция + тесты Vitest ДО подключения к UI; подключение ShareDialog.
+[ ] Ф5 — Чат + SSE: Channel, Message, Reaction; SSE Route Handler +
+    Postgres LISTEN/NOTIFY; непрочитанные.
+[ ] Ф6 — Уведомления, аудит (append-only activity log), файлы (S3/MinIO),
+    поиск tsvector, курсорная пагинация.
+[ ] Ф7 — Деплой на VPS: multi-stage Dockerfile (standalone),
+    docker-compose (app+db+caddy), HTTPS, `pnpm db:migrate`,
+    бэкапы pg_dump по cron. (НЕ `prisma migrate deploy` — команды нет в Prisma 8.)
+
+
+6. ЕЖЕДНЕВНЫЕ КОМАНДЫ И ПРОВЕРКИ
+--------------------------------
+pnpm db:up            # PostgreSQL в Docker
+pnpm db:migrate       # применить миграции
+pnpm db:seed          # 3 тестовых пользователя (идемпотентно)
+pnpm db:studio        # http://localhost:5555
+pnpm dev              # http://localhost:3000
+pnpm lint             # ESLint (0 ошибок)
+pnpm exec tsc --noEmit # TypeScript (0 ошибок)
+pnpm prisma migration status # сверка БД с миграциями
+
+Не коммитить: .env, .vs/, .next/, node_modules/
+Коммитить:    migrations/, src/prisma/contract.*, prisma.config.ts
+
+
+7. ВЫПОЛНЕНО (2026-12-25, сверено с проверками)
+----------------------------------------------
+[x] UI-0..UI-7 — весь UI-каркас готов:
+    - globals.css: @custom-variant dark + классовая тема; layout.tsx: next/script
+      beforeInteractive для themeScript (без FOUC и без browser-ошибок).
+    - / → redirect("/boards/product") с instant = false (cacheComponents).
+    - Sidebar/Topbar/Breadcrumbs/SidebarLinks: Vercel-стиль, навигация по
+      /boards, /chat, /users, /settings, индикатор POSTGRES CONNECTED.
+    - Kanban: BoardClient → BoardView → Column → CardItem + CardDrawer,
+      локальное состояние, inline add card, редактирование/удаление,
+      DnD (@dnd-kit/core + sortable + utilities, PointerSensor distance 5
+      + KeyboardSensor), ShareDialog (visibility + grants, мок).
+    - Чат: /chat/[channelId], каналы, grouping по дате, инпут, тред (мок).
+    - Auth: (auth)/layout.tsx, /login, /register без Sidebar/Topbar.
+    - Settings: /settings, участники, роли, приглашения, Shared with (мок).
+    - /users: await connection() обёрнут в <Suspense> (cacheComponents).
+    - Зависимости добавлены: @dnd-kit/core, @dnd-kit/sortable,
+      @dnd-kit/utilities.
+    Проверки: pnpm lint = 0, tsc --noEmit = 0, все маршруты 200,
+    /users возвращает 3 строки из PostgreSQL, SQL в логах dev-сервера.
+
+[x] Ф1 — Auth (2026-12-25, проверено end-to-end):
+    - Зависимости: next-auth@5.0.0-beta.32, bcryptjs@3.0.3, server-only.
+    - Схема: User.passwordHash String?, миграция
+      migrations/app/20261225T1546_add_password_hash, pnpm contract:emit.
+    - src/auth.config.ts (Edge/Proxy-безопасная часть: JWT, callbacks
+      jwt/session/authorized), src/auth.ts (Credentials + bcrypt.compare
+      через db.orm.public.User), src/app/api/auth/[...nextauth]/route.ts.
+    - src/proxy.ts (Next 16 переименовал middleware.ts → proxy.ts,
+      Node.js runtime) защищает (app), исключая /api, /login, /register.
+    - src/lib/auth.ts: getCurrentUser()/requireUser() — авторитетная
+      серверная проверка (вызвана в /users), Proxy лишь оптимистичный гейт.
+    - Topbar: SessionUser внутри <Suspense> (имя, аватар, Sign out через
+      Server Action signOut).
+    - /register: Server Action registerUser (валидация, bcrypt.hash,
+      уникальность email), затем signIn("credentials") на клиенте.
+    - Исправлено «нажатие Sign In ничего не делает»: session-кука
+      устанавливалась, но router.push() + router.refresh() под
+      cacheComponents отменяли переход и оставались на /login.
+      Теперь signIn(..., { redirectTo: "/boards/product" }) с
+      redirect: true (нативный window.location.href в Auth.js);
+      при ошибке /login показывает баннер из ?error= через <Suspense>.
+    - .env добавлены AUTH_SECRET и AUTH_TRUST_HOST=true (не коммитить).
+    - pnpm db:seed проставляет демо-пароль password123 для
+      alice/bob/carol@example.com.
+    Проверки: неавторизованный /boards/product → 307 /login?callbackUrl=...;
+    логин alice@example.com / password123 → authjs.session-token,
+    /api/auth/session возвращает id/name/email; /boards/product, /users,
+    /settings, /chat/general → 200 и «Alice» в Topbar; неверный пароль →
+    CredentialsSignin; signout → 307 на защищённых маршрутах;
+    registerUser через Server Action: валидация, создание dave@example.com,
+    повторный email, логин new user; тестовый user удалён;
+    pnpm lint = 0, tsc --noEmit = 0, pnpm build = успешно (Proxy, PPR).
+
+ЗАМЕТКИ ДЛЯ СЛЕДУЮЩЕЙ ФАЗЫ (Ф2 Организации и роли)
+- При cacheComponents: true любой usePathname()/params/cookies()/connection()
+  в клиентском или серверном компоненте должен быть внутри <Suspense>
+  (или export const instant = false на сегменте).
+- Streaming-ответ с notFound() внутри <Suspense> отдаёт HTTP 200 с
+  404-содержимым; если нужен точный статус 404 — instant = false.
+- Гидратация DnD: <DndContext> обязан получать стабильный id
+  (`id={`dnd-${board.id}`}`), иначе @dnd-kit/utilities.useUniqueId
+  использует модульный счётчик (DndDescribedBy-0/1) и SSR/клиент
+  расходятся в aria-describedby на карточках.
+- После pnpm contract:emit перезапускать pnpm dev: Turbopack кеширует
+  импорт contract.json, иначе authorize() видит старые колонки
+  (признак: в SQL нет passwordHash, логин падает с CredentialsSignin).
+- Docker Desktop после ребута поднимать: Docker Desktop.exe из
+  %LOCALAPPDATA%\Programs\DockerDesktop, затем pnpm db:up.
+- Следующий шаг: Ф2 — Organization, Membership(role), приглашения по токену,
+  Server Actions; все мутации проверяют requireUser() на сервере.
