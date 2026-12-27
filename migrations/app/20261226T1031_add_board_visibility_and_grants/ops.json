@@ -1,0 +1,511 @@
+[
+  {
+    "id": "table.Grant",
+    "label": "Create table \"Grant\"",
+    "summary": "Creates table \"Grant\"",
+    "operationClass": "additive",
+    "target": {
+      "id": "postgres",
+      "details": {
+        "schema": "public",
+        "objectType": "table",
+        "name": "Grant"
+      }
+    },
+    "precheck": [
+      {
+        "description": "ensure table \"Grant\" does not exist",
+        "sql": "SELECT (to_regclass($1)) IS NULL AS \"result\"",
+        "params": [
+          "\"public\".\"Grant\""
+        ],
+        "expectation": {
+          "expects": "absent",
+          "object": "table \"Grant\""
+        }
+      }
+    ],
+    "execute": [
+      {
+        "description": "create table \"Grant\"",
+        "sql": "CREATE TABLE \"public\".\"Grant\" (\n  \"boardId\" text NOT NULL,\n  \"createdAt\" timestamptz(3) DEFAULT (now()) NOT NULL,\n  \"id\" text NOT NULL,\n  \"role\" text NOT NULL,\n  \"userId\" text NOT NULL,\n  PRIMARY KEY (\"id\"),\n  CONSTRAINT \"Grant_role_check_85cb51bf\" CHECK (\"role\" IN ('OWNER', 'ADMIN', 'MEMBER', 'VIEWER'))\n)",
+        "params": []
+      }
+    ],
+    "postcheck": [
+      {
+        "description": "verify table \"Grant\" exists",
+        "sql": "SELECT EXISTS (SELECT 1 AS \"one\" FROM \"pg_class\" AS \"c\" WHERE (\"c\".\"oid\" = to_regclass($1) AND (\"c\".\"relkind\" = $2 OR \"c\".\"relkind\" = $3))) AS \"result\"",
+        "params": [
+          "\"public\".\"Grant\"",
+          "r",
+          "p"
+        ],
+        "expectation": {
+          "expects": "present",
+          "object": "table \"Grant\""
+        }
+      }
+    ]
+  },
+  {
+    "id": "column.public.Board.visibility",
+    "label": "Add column \"visibility\" to \"Board\"",
+    "operationClass": "additive",
+    "target": {
+      "id": "postgres",
+      "details": {
+        "schema": "public",
+        "objectType": "column",
+        "name": "visibility",
+        "table": "Board"
+      }
+    },
+    "precheck": [
+      {
+        "description": "ensure column \"visibility\" is missing",
+        "sql": "SELECT NOT EXISTS (SELECT 1 AS \"one\" FROM \"information_schema\".\"columns\" WHERE (\"table_schema\" = $1 AND \"table_name\" = $2 AND \"column_name\" = $3)) AS \"result\"",
+        "params": [
+          "public",
+          "Board",
+          "visibility"
+        ],
+        "expectation": {
+          "expects": "absent",
+          "object": "column \"visibility\" on \"Board\""
+        }
+      }
+    ],
+    "execute": [
+      {
+        "description": "add column \"visibility\"",
+        "sql": "ALTER TABLE \"public\".\"Board\" ADD COLUMN \"visibility\" text"
+      }
+    ],
+    "postcheck": [
+      {
+        "description": "verify column \"visibility\" exists",
+        "sql": "SELECT EXISTS (SELECT 1 AS \"one\" FROM \"information_schema\".\"columns\" WHERE (\"table_schema\" = $1 AND \"table_name\" = $2 AND \"column_name\" = $3)) AS \"result\"",
+        "params": [
+          "public",
+          "Board",
+          "visibility"
+        ],
+        "expectation": {
+          "expects": "present",
+          "object": "column \"visibility\" on \"Board\""
+        }
+      },
+      {
+        "description": "verify column \"visibility\" has type \"text\"",
+        "sql": "SELECT EXISTS (SELECT 1 AS \"one\" FROM \"pg_attribute\" AS \"a\" INNER JOIN \"pg_class\" AS \"c\" ON \"c\".\"oid\" = \"a\".\"attrelid\" INNER JOIN \"pg_namespace\" AS \"n\" ON \"n\".\"oid\" = \"c\".\"relnamespace\" WHERE (\"n\".\"nspname\" = $1 AND \"c\".\"relname\" = $2 AND \"a\".\"attname\" = $3 AND (format_type(\"a\".\"atttypid\", \"a\".\"atttypmod\")) = $4 AND NOT (\"a\".\"attisdropped\"))) AS \"result\"",
+        "params": [
+          "public",
+          "Board",
+          "visibility",
+          "text"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "data_migration.backfill-Board-visibility",
+    "label": "Data transform: backfill-Board-visibility",
+    "operationClass": "data",
+    "target": {
+      "id": "postgres",
+      "details": {
+        "schema": "public",
+        "objectType": "column",
+        "name": "visibility",
+        "table": "Board"
+      }
+    },
+    "precheck": [
+      {
+        "description": "Check backfill-Board-visibility has work to do",
+        "sql": "SELECT EXISTS (SELECT \"id\" AS \"id\" FROM \"public\".\"Board\" WHERE \"Board\".\"visibility\" IS NULL LIMIT 1) AS ok",
+        "params": []
+      }
+    ],
+    "execute": [
+      {
+        "description": "Run backfill-Board-visibility",
+        "sql": "UPDATE \"public\".\"Board\" SET \"visibility\" = $1 WHERE \"Board\".\"visibility\" IS NULL",
+        "params": [
+          "ORG"
+        ]
+      }
+    ],
+    "postcheck": [
+      {
+        "description": "Verify backfill-Board-visibility resolved all violations",
+        "sql": "SELECT NOT EXISTS (SELECT \"id\" AS \"id\" FROM \"public\".\"Board\" WHERE \"Board\".\"visibility\" IS NULL LIMIT 1) AS ok",
+        "params": [],
+        "meta": {
+          "requiredColumn": {
+            "table": "Board",
+            "column": "visibility",
+            "reason": "backfillMissedRows"
+          }
+        }
+      }
+    ]
+  },
+  {
+    "id": "alterNullability.setNotNull.Board.visibility",
+    "label": "Set NOT NULL on \"Board\".\"visibility\"",
+    "operationClass": "widening",
+    "target": {
+      "id": "postgres",
+      "details": {
+        "schema": "public",
+        "objectType": "column",
+        "name": "visibility",
+        "table": "Board"
+      }
+    },
+    "precheck": [
+      {
+        "description": "ensure column \"visibility\" exists",
+        "sql": "SELECT EXISTS (SELECT 1 AS \"one\" FROM \"information_schema\".\"columns\" WHERE (\"table_schema\" = $1 AND \"table_name\" = $2 AND \"column_name\" = $3)) AS \"result\"",
+        "params": [
+          "public",
+          "Board",
+          "visibility"
+        ],
+        "expectation": {
+          "expects": "present",
+          "object": "column \"visibility\" on \"Board\""
+        }
+      },
+      {
+        "description": "ensure no NULL values in \"visibility\"",
+        "sql": "SELECT NOT EXISTS (SELECT 1 AS \"one\" FROM \"public\".\"Board\" WHERE \"visibility\" IS NULL) AS \"result\"",
+        "params": [],
+        "meta": {
+          "requiredColumn": {
+            "table": "Board",
+            "column": "visibility",
+            "reason": "nullValues"
+          }
+        }
+      }
+    ],
+    "execute": [
+      {
+        "description": "set NOT NULL on \"visibility\"",
+        "sql": "ALTER TABLE \"public\".\"Board\" ALTER COLUMN \"visibility\" SET NOT NULL"
+      }
+    ],
+    "postcheck": [
+      {
+        "description": "verify column \"visibility\" is NOT NULL",
+        "sql": "SELECT EXISTS (SELECT 1 AS \"one\" FROM \"information_schema\".\"columns\" WHERE (\"table_schema\" = $1 AND \"table_name\" = $2 AND \"column_name\" = $3 AND \"is_nullable\" = $4)) AS \"result\"",
+        "params": [
+          "public",
+          "Board",
+          "visibility",
+          "NO"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "checkConstraint.Board.Board_visibility_check_af32fa04",
+    "label": "Add check constraint \"Board_visibility_check_af32fa04\" on \"Board\"",
+    "operationClass": "additive",
+    "target": {
+      "id": "postgres",
+      "details": {
+        "schema": "public",
+        "objectType": "checkConstraint",
+        "name": "Board_visibility_check_af32fa04",
+        "table": "Board"
+      }
+    },
+    "precheck": [
+      {
+        "description": "ensure constraint \"Board_visibility_check_af32fa04\" does not exist",
+        "sql": "SELECT NOT EXISTS (SELECT 1 AS \"one\" FROM \"pg_constraint\" AS \"c\" INNER JOIN \"pg_namespace\" AS \"n\" ON \"n\".\"oid\" = \"c\".\"connamespace\" WHERE (\"c\".\"conname\" = $1 AND \"n\".\"nspname\" = $2 AND \"c\".\"conrelid\" = to_regclass($3))) AS \"result\"",
+        "params": [
+          "Board_visibility_check_af32fa04",
+          "public",
+          "\"public\".\"Board\""
+        ],
+        "expectation": {
+          "expects": "absent",
+          "object": "constraint \"Board_visibility_check_af32fa04\" on \"Board\""
+        }
+      }
+    ],
+    "execute": [
+      {
+        "description": "add check constraint \"Board_visibility_check_af32fa04\"",
+        "sql": "ALTER TABLE \"public\".\"Board\" ADD CONSTRAINT \"Board_visibility_check_af32fa04\" CHECK (\"visibility\" IN ('PRIVATE', 'ORG', 'RESTRICTED'))"
+      }
+    ],
+    "postcheck": [
+      {
+        "description": "verify check constraint \"Board_visibility_check_af32fa04\" exists",
+        "sql": "SELECT EXISTS (SELECT 1 AS \"one\" FROM \"pg_constraint\" AS \"c\" INNER JOIN \"pg_namespace\" AS \"n\" ON \"n\".\"oid\" = \"c\".\"connamespace\" WHERE (\"c\".\"conname\" = $1 AND \"n\".\"nspname\" = $2 AND \"c\".\"conrelid\" = to_regclass($3) AND \"c\".\"contype\" = $4)) AS \"result\"",
+        "params": [
+          "Board_visibility_check_af32fa04",
+          "public",
+          "\"public\".\"Board\"",
+          "c"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "unique.Grant.Grant_boardId_userId_key",
+    "label": "Add unique constraint on \"Grant\" (boardId, userId)",
+    "operationClass": "additive",
+    "target": {
+      "id": "postgres",
+      "details": {
+        "schema": "public",
+        "objectType": "unique",
+        "name": "Grant_boardId_userId_key",
+        "table": "Grant"
+      }
+    },
+    "precheck": [
+      {
+        "description": "ensure constraint \"Grant_boardId_userId_key\" does not exist",
+        "sql": "SELECT NOT EXISTS (SELECT 1 AS \"one\" FROM \"pg_constraint\" AS \"c\" INNER JOIN \"pg_namespace\" AS \"n\" ON \"n\".\"oid\" = \"c\".\"connamespace\" WHERE (\"c\".\"conname\" = $1 AND \"n\".\"nspname\" = $2 AND \"c\".\"conrelid\" = to_regclass($3))) AS \"result\"",
+        "params": [
+          "Grant_boardId_userId_key",
+          "public",
+          "\"public\".\"Grant\""
+        ],
+        "expectation": {
+          "expects": "absent",
+          "object": "constraint \"Grant_boardId_userId_key\" on \"Grant\""
+        }
+      }
+    ],
+    "execute": [
+      {
+        "description": "add unique constraint \"Grant_boardId_userId_key\"",
+        "sql": "ALTER TABLE \"public\".\"Grant\" ADD CONSTRAINT \"Grant_boardId_userId_key\" UNIQUE (\"boardId\", \"userId\")"
+      }
+    ],
+    "postcheck": [
+      {
+        "description": "verify unique constraint \"Grant_boardId_userId_key\" exists on (boardId, userId)",
+        "sql": "SELECT EXISTS (SELECT 1 AS \"one\" FROM \"pg_constraint\" AS \"c\" INNER JOIN \"pg_namespace\" AS \"n\" ON \"n\".\"oid\" = \"c\".\"connamespace\" WHERE (\"c\".\"conname\" = $1 AND \"n\".\"nspname\" = $2 AND \"c\".\"conrelid\" = to_regclass($3) AND \"c\".\"contype\" = $4 AND (SELECT coalesce(jsonb_agg(key_attribute.attname ORDER BY key_column.position), '[]'::jsonb) FROM unnest(\"c\".\"conkey\"::int2[]) WITH ORDINALITY AS key_column(attnum, position) JOIN pg_attribute key_attribute ON key_attribute.attrelid = \"c\".\"conrelid\" AND key_attribute.attnum = key_column.attnum) = ($5)::jsonb)) AS \"result\"",
+        "params": [
+          "Grant_boardId_userId_key",
+          "public",
+          "\"public\".\"Grant\"",
+          "u",
+          "[\"boardId\",\"userId\"]"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "index.Grant.Grant_boardId_idx_74a7b59d",
+    "label": "Create index \"Grant_boardId_idx_74a7b59d\" on \"Grant\"",
+    "operationClass": "additive",
+    "target": {
+      "id": "postgres",
+      "details": {
+        "schema": "public",
+        "objectType": "index",
+        "name": "Grant_boardId_idx_74a7b59d",
+        "table": "Grant"
+      }
+    },
+    "precheck": [
+      {
+        "description": "ensure index \"Grant_boardId_idx_74a7b59d\" does not exist",
+        "sql": "SELECT (to_regclass($1)) IS NULL AS \"result\"",
+        "params": [
+          "\"public\".\"Grant_boardId_idx_74a7b59d\""
+        ],
+        "expectation": {
+          "expects": "absent",
+          "object": "index \"Grant_boardId_idx_74a7b59d\""
+        }
+      }
+    ],
+    "execute": [
+      {
+        "description": "create index \"Grant_boardId_idx_74a7b59d\"",
+        "sql": "CREATE INDEX \"Grant_boardId_idx_74a7b59d\" ON \"public\".\"Grant\" (\"boardId\")",
+        "params": []
+      }
+    ],
+    "postcheck": [
+      {
+        "description": "verify index \"Grant_boardId_idx_74a7b59d\" exists on \"Grant\" with the planned definition",
+        "sql": "SELECT EXISTS (SELECT 1 AS \"one\" FROM \"pg_class\" AS \"c\" INNER JOIN \"pg_index\" AS \"i\" ON \"i\".\"indexrelid\" = \"c\".\"oid\" INNER JOIN \"pg_am\" AS \"m\" ON \"m\".\"oid\" = \"c\".\"relam\" WHERE (\"c\".\"oid\" = to_regclass($1) AND (\"c\".\"relkind\" = $2 OR \"c\".\"relkind\" = $3) AND \"i\".\"indrelid\" = to_regclass($4) AND NOT (\"i\".\"indisunique\") AND \"m\".\"amname\" = $5 AND ((\"i\".\"indexprs\" IS NULL AND (SELECT coalesce(jsonb_agg(key_attribute.attname ORDER BY key_column.position), '[]'::jsonb) FROM unnest(\"i\".\"indkey\"::int2[]) WITH ORDINALITY AS key_column(attnum, position) JOIN pg_attribute key_attribute ON key_attribute.attrelid = \"i\".\"indrelid\" AND key_attribute.attnum = key_column.attnum) = ($6)::jsonb) AND (SELECT coalesce(jsonb_agg(key_option.option ORDER BY key_option.position), '[]'::jsonb) FROM unnest(\"i\".\"indoption\"::int2[]) WITH ORDINALITY AS key_option(option, position)) = ($7)::jsonb) AND \"i\".\"indpred\" IS NULL)) AS \"result\"",
+        "params": [
+          "\"public\".\"Grant_boardId_idx_74a7b59d\"",
+          "i",
+          "I",
+          "\"public\".\"Grant\"",
+          "btree",
+          "[\"boardId\"]",
+          "[0]"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "index.Grant.Grant_userId_idx_a489d58a",
+    "label": "Create index \"Grant_userId_idx_a489d58a\" on \"Grant\"",
+    "operationClass": "additive",
+    "target": {
+      "id": "postgres",
+      "details": {
+        "schema": "public",
+        "objectType": "index",
+        "name": "Grant_userId_idx_a489d58a",
+        "table": "Grant"
+      }
+    },
+    "precheck": [
+      {
+        "description": "ensure index \"Grant_userId_idx_a489d58a\" does not exist",
+        "sql": "SELECT (to_regclass($1)) IS NULL AS \"result\"",
+        "params": [
+          "\"public\".\"Grant_userId_idx_a489d58a\""
+        ],
+        "expectation": {
+          "expects": "absent",
+          "object": "index \"Grant_userId_idx_a489d58a\""
+        }
+      }
+    ],
+    "execute": [
+      {
+        "description": "create index \"Grant_userId_idx_a489d58a\"",
+        "sql": "CREATE INDEX \"Grant_userId_idx_a489d58a\" ON \"public\".\"Grant\" (\"userId\")",
+        "params": []
+      }
+    ],
+    "postcheck": [
+      {
+        "description": "verify index \"Grant_userId_idx_a489d58a\" exists on \"Grant\" with the planned definition",
+        "sql": "SELECT EXISTS (SELECT 1 AS \"one\" FROM \"pg_class\" AS \"c\" INNER JOIN \"pg_index\" AS \"i\" ON \"i\".\"indexrelid\" = \"c\".\"oid\" INNER JOIN \"pg_am\" AS \"m\" ON \"m\".\"oid\" = \"c\".\"relam\" WHERE (\"c\".\"oid\" = to_regclass($1) AND (\"c\".\"relkind\" = $2 OR \"c\".\"relkind\" = $3) AND \"i\".\"indrelid\" = to_regclass($4) AND NOT (\"i\".\"indisunique\") AND \"m\".\"amname\" = $5 AND ((\"i\".\"indexprs\" IS NULL AND (SELECT coalesce(jsonb_agg(key_attribute.attname ORDER BY key_column.position), '[]'::jsonb) FROM unnest(\"i\".\"indkey\"::int2[]) WITH ORDINALITY AS key_column(attnum, position) JOIN pg_attribute key_attribute ON key_attribute.attrelid = \"i\".\"indrelid\" AND key_attribute.attnum = key_column.attnum) = ($6)::jsonb) AND (SELECT coalesce(jsonb_agg(key_option.option ORDER BY key_option.position), '[]'::jsonb) FROM unnest(\"i\".\"indoption\"::int2[]) WITH ORDINALITY AS key_option(option, position)) = ($7)::jsonb) AND \"i\".\"indpred\" IS NULL)) AS \"result\"",
+        "params": [
+          "\"public\".\"Grant_userId_idx_a489d58a\"",
+          "i",
+          "I",
+          "\"public\".\"Grant\"",
+          "btree",
+          "[\"userId\"]",
+          "[0]"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "foreignKey.Grant.Grant_boardId_fkey",
+    "label": "Add foreign key \"Grant_boardId_fkey\" on \"Grant\"",
+    "operationClass": "additive",
+    "target": {
+      "id": "postgres",
+      "details": {
+        "schema": "public",
+        "objectType": "foreignKey",
+        "name": "Grant_boardId_fkey",
+        "table": "Grant"
+      }
+    },
+    "precheck": [
+      {
+        "description": "ensure FK \"Grant_boardId_fkey\" does not exist",
+        "sql": "SELECT NOT EXISTS (SELECT 1 AS \"one\" FROM \"pg_constraint\" AS \"c\" INNER JOIN \"pg_namespace\" AS \"n\" ON \"n\".\"oid\" = \"c\".\"connamespace\" WHERE (\"c\".\"conname\" = $1 AND \"n\".\"nspname\" = $2 AND \"c\".\"conrelid\" = to_regclass($3))) AS \"result\"",
+        "params": [
+          "Grant_boardId_fkey",
+          "public",
+          "\"public\".\"Grant\""
+        ],
+        "expectation": {
+          "expects": "absent",
+          "object": "FK \"Grant_boardId_fkey\" on \"Grant\""
+        }
+      }
+    ],
+    "execute": [
+      {
+        "description": "add FK \"Grant_boardId_fkey\"",
+        "sql": "ALTER TABLE \"public\".\"Grant\"\nADD CONSTRAINT \"Grant_boardId_fkey\"\nFOREIGN KEY (\"boardId\")\nREFERENCES \"public\".\"Board\" (\"id\")\nON DELETE CASCADE"
+      }
+    ],
+    "postcheck": [
+      {
+        "description": "verify FK \"Grant_boardId_fkey\" exists with the planned columns, referenced table and actions",
+        "sql": "SELECT EXISTS (SELECT 1 AS \"one\" FROM \"pg_constraint\" AS \"c\" INNER JOIN \"pg_namespace\" AS \"n\" ON \"n\".\"oid\" = \"c\".\"connamespace\" WHERE (\"c\".\"conname\" = $1 AND \"n\".\"nspname\" = $2 AND \"c\".\"conrelid\" = to_regclass($3) AND \"c\".\"contype\" = $4 AND (SELECT coalesce(jsonb_agg(key_attribute.attname ORDER BY key_column.position), '[]'::jsonb) FROM unnest(\"c\".\"conkey\"::int2[]) WITH ORDINALITY AS key_column(attnum, position) JOIN pg_attribute key_attribute ON key_attribute.attrelid = \"c\".\"conrelid\" AND key_attribute.attnum = key_column.attnum) = ($5)::jsonb AND \"c\".\"confrelid\" = to_regclass($6) AND (SELECT coalesce(jsonb_agg(key_attribute.attname ORDER BY key_column.position), '[]'::jsonb) FROM unnest(\"c\".\"confkey\"::int2[]) WITH ORDINALITY AS key_column(attnum, position) JOIN pg_attribute key_attribute ON key_attribute.attrelid = \"c\".\"confrelid\" AND key_attribute.attnum = key_column.attnum) = ($7)::jsonb AND \"c\".\"confdeltype\" = $8 AND \"c\".\"confupdtype\" = $9)) AS \"result\"",
+        "params": [
+          "Grant_boardId_fkey",
+          "public",
+          "\"public\".\"Grant\"",
+          "f",
+          "[\"boardId\"]",
+          "\"public\".\"Board\"",
+          "[\"id\"]",
+          "c",
+          "a"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "foreignKey.Grant.Grant_userId_fkey",
+    "label": "Add foreign key \"Grant_userId_fkey\" on \"Grant\"",
+    "operationClass": "additive",
+    "target": {
+      "id": "postgres",
+      "details": {
+        "schema": "public",
+        "objectType": "foreignKey",
+        "name": "Grant_userId_fkey",
+        "table": "Grant"
+      }
+    },
+    "precheck": [
+      {
+        "description": "ensure FK \"Grant_userId_fkey\" does not exist",
+        "sql": "SELECT NOT EXISTS (SELECT 1 AS \"one\" FROM \"pg_constraint\" AS \"c\" INNER JOIN \"pg_namespace\" AS \"n\" ON \"n\".\"oid\" = \"c\".\"connamespace\" WHERE (\"c\".\"conname\" = $1 AND \"n\".\"nspname\" = $2 AND \"c\".\"conrelid\" = to_regclass($3))) AS \"result\"",
+        "params": [
+          "Grant_userId_fkey",
+          "public",
+          "\"public\".\"Grant\""
+        ],
+        "expectation": {
+          "expects": "absent",
+          "object": "FK \"Grant_userId_fkey\" on \"Grant\""
+        }
+      }
+    ],
+    "execute": [
+      {
+        "description": "add FK \"Grant_userId_fkey\"",
+        "sql": "ALTER TABLE \"public\".\"Grant\"\nADD CONSTRAINT \"Grant_userId_fkey\"\nFOREIGN KEY (\"userId\")\nREFERENCES \"public\".\"User\" (\"id\")\nON DELETE CASCADE"
+      }
+    ],
+    "postcheck": [
+      {
+        "description": "verify FK \"Grant_userId_fkey\" exists with the planned columns, referenced table and actions",
+        "sql": "SELECT EXISTS (SELECT 1 AS \"one\" FROM \"pg_constraint\" AS \"c\" INNER JOIN \"pg_namespace\" AS \"n\" ON \"n\".\"oid\" = \"c\".\"connamespace\" WHERE (\"c\".\"conname\" = $1 AND \"n\".\"nspname\" = $2 AND \"c\".\"conrelid\" = to_regclass($3) AND \"c\".\"contype\" = $4 AND (SELECT coalesce(jsonb_agg(key_attribute.attname ORDER BY key_column.position), '[]'::jsonb) FROM unnest(\"c\".\"conkey\"::int2[]) WITH ORDINALITY AS key_column(attnum, position) JOIN pg_attribute key_attribute ON key_attribute.attrelid = \"c\".\"conrelid\" AND key_attribute.attnum = key_column.attnum) = ($5)::jsonb AND \"c\".\"confrelid\" = to_regclass($6) AND (SELECT coalesce(jsonb_agg(key_attribute.attname ORDER BY key_column.position), '[]'::jsonb) FROM unnest(\"c\".\"confkey\"::int2[]) WITH ORDINALITY AS key_column(attnum, position) JOIN pg_attribute key_attribute ON key_attribute.attrelid = \"c\".\"confrelid\" AND key_attribute.attnum = key_column.attnum) = ($7)::jsonb AND \"c\".\"confdeltype\" = $8 AND \"c\".\"confupdtype\" = $9)) AS \"result\"",
+        "params": [
+          "Grant_userId_fkey",
+          "public",
+          "\"public\".\"Grant\"",
+          "f",
+          "[\"userId\"]",
+          "\"public\".\"User\"",
+          "[\"id\"]",
+          "c",
+          "a"
+        ]
+      }
+    ]
+  }
+]

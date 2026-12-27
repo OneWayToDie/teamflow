@@ -2,15 +2,15 @@
 
 import { usePathname } from "next/navigation";
 import { ChevronRight } from "lucide-react";
-import { mockBoardSummaries, mockChannels } from "@/lib/mock-data";
+import { mockBoardSummaries } from "@/lib/mock-data";
 
 export function Breadcrumbs() {
     const pathname = usePathname();
     const board = mockBoardSummaries.find((b) => pathname === `/boards/${b.id}`);
-    const channel = mockChannels.find((c) => pathname === `/chat/${c.id}`);
+    const chatSlug = pathname.startsWith("/chat/") ? pathname.slice(6) : null;
     const current =
         board?.name ??
-        channel?.name ??
+        (chatSlug ? `#${chatSlug}` : null) ??
         (pathname === "/users"
             ? "Users"
             : pathname === "/settings"

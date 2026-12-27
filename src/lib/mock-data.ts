@@ -1,8 +1,6 @@
 ﻿import type {
   Board,
   BoardSummary,
-  ChatChannel,
-  ChatMessage,
   Grant,
   UserLite,
 } from "./types";
@@ -79,62 +77,4 @@ export const mockGrants: Grant[] = [
     { id: "g3", principalLabel: "carol@example.com", role: "VIEWER" },
 ];
 
-export const mockChannels: ChatChannel[] = [
-    { id: "general", name: "general", topic: "Team-wide updates", unreadCount: 0 },
-    { id: "product", name: "product", topic: "Roadmap and releases", unreadCount: 2 },
-    { id: "engineering", name: "engineering", topic: "Architecture and shipping", unreadCount: 0 },
-];
-
-export const mockMessages: ChatMessage[] = [
-    {
-        id: "m1",
-        channelId: "general",
-        authorId: "u1",
-        text: "PostgreSQL и Prisma 8 подключены — /users читает реальные строки из БД.",
-        createdAt: "2026-12-24T10:15:00.000Z",
-        reactions: [{ emoji: "🚀", count: 3 }],
-        threadReplies: [
-            {
-                id: "m1-r1",
-                channelId: "general",
-                authorId: "u2",
-                text: "SQL виден прямо в логах dev-сервера.",
-                createdAt: "2026-12-24T10:18:00.000Z",
-            },
-        ],
-    },
-    {
-        id: "m2",
-        channelId: "general",
-        authorId: "u3",
-        text: "Следом делаем интерактив доски и drag & drop на локальном состоянии.",
-        createdAt: "2026-12-24T10:22:00.000Z",
-    },
-    {
-        id: "m3",
-        channelId: "product",
-        authorId: "u2",
-        text: "Нужна модалка Share с visibility PRIVATE / ORG / RESTRICTED.",
-        createdAt: "2026-12-24T11:05:00.000Z",
-        threadReplies: [
-            {
-                id: "m3-r1",
-                channelId: "product",
-                authorId: "u1",
-                text: "Пока визуал, серверные проверки в Ф4.",
-                createdAt: "2026-12-24T11:07:00.000Z",
-            },
-        ],
-    },
-    {
-        id: "m4",
-        channelId: "engineering",
-        authorId: "u1",
-        text: "Auth, организации и права подключим после готового UI-каркаса.",
-        createdAt: "2026-12-24T11:40:00.000Z",
-    },
-];
-
-export function getMockChannel(id: string): ChatChannel | undefined {
-    return mockChannels.find((c) => c.id === id);
-}
+// Ф5: каналы и сообщения переведены на PostgreSQL (src/lib/chat.ts).

@@ -11,6 +11,7 @@ import type { Column as ColumnType, UserLite } from "@/lib/types";
 export function Column({
     column,
     users,
+    canWrite = true,
     isAdding = false,
     onStartAdd,
     onCancelAdd,
@@ -19,6 +20,7 @@ export function Column({
 }: {
     column: ColumnType;
     users: UserLite[];
+    canWrite?: boolean;
     isAdding?: boolean;
     onStartAdd?: (columnId: string) => void;
     onCancelAdd?: () => void;
@@ -56,14 +58,16 @@ export function Column({
                     {column.cards.length}
                 </span>
                 <div className="ml-auto flex items-center gap-0.5 text-neutral-500">
-                    <button
-                        type="button"
-                        title="Add card"
-                        onClick={() => onStartAdd?.(column.id)}
-                        className="rounded p-1 hover:bg-neutral-200 hover:text-neutral-900 dark:hover:bg-neutral-800 dark:hover:text-neutral-100"
-                    >
-                        <Plus size={14} strokeWidth={1.5} />
-                    </button>
+                    {canWrite && (
+                        <button
+                            type="button"
+                            title="Add card"
+                            onClick={() => onStartAdd?.(column.id)}
+                            className="rounded p-1 hover:bg-neutral-200 hover:text-neutral-900 dark:hover:bg-neutral-800 dark:hover:text-neutral-100"
+                        >
+                            <Plus size={14} strokeWidth={1.5} />
+                        </button>
+                    )}
                     <button
                         type="button"
                         title="Column actions — позже"
@@ -136,7 +140,7 @@ export function Column({
                 </div>
             </SortableContext>
 
-            {!isAdding && (
+            {canWrite && !isAdding && (
                 <div className="p-2 pt-0">
                     <button
                         type="button"

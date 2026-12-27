@@ -38,21 +38,40 @@ export type Grant = {
   id: string;
   principalLabel: string;
   role: "OWNER" | "ADMIN" | "MEMBER" | "VIEWER";
+  boardName?: string;
 };
 
 export type ChatChannel = {
   id: string;
   name: string;
   topic: string;
+  visibility: "ORG" | "PRIVATE";
+  canWrite: boolean;
   unreadCount: number;
+};
+
+export type ChatReaction = {
+  emoji: string;
+  count: number;
+  mine: boolean;
 };
 
 export type ChatMessage = {
   id: string;
   channelId: string;
   authorId: string;
+  parentId?: string | null;
   text: string;
   createdAt: string; // ISO timestamp
-  reactions?: { emoji: string; count: number }[];
-  threadReplies?: ChatMessage[];
+  reactions: ChatReaction[];
+  threadReplies: ChatMessage[];
+};
+
+export type ChatData = {
+  channels: ChatChannel[];
+  messages: ChatMessage[];
+  users: UserLite[];
+  channelId: string;
+  currentUserId: string;
+  canWrite: boolean;
 };

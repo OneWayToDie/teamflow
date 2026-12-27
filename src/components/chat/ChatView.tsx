@@ -1,9 +1,18 @@
 "use client";
 
-import { useState } from "react";
+import { useCallback, useEffect, useRef, useState, useTransition } from "react";
 import Link from "next/link";
-import { Hash, MessageSquare, Send, X } from "lucide-react";
+import { useRouter } from "next/navigation";
+import { Hash, Lock, MessageSquare, Send, X } from "lucide-react";
 import type { ChatChannel, ChatMessage, UserLite } from "@/lib/types";
+import {
+    markChannelReadAction,
+    sendMessage,
+    sendReply,
+    toggleReaction,
+} from "@/app/(app)/chat/actions";
+
+const QUICK_EMOJIS = ["👍", "🎉", "🚀", "❤️"];
 
 function dayLabel(iso: string) {
     return iso.slice(0, 10);
@@ -16,13 +25,17 @@ function timeLabel(iso: string) {
 function MessageRow({
     message,
     author,
-    usersById,
     onOpenThread,
+    onReact,
+    canReact,
+    canReply = true,
 }: {
     message: ChatMessage;
     author?: UserLite;
-    usersById: Map<string, UserLite>;
     onOpenThread: (messageId: string) => void;
+    onReact: (messageId: string, emoji: string) => void;
+    canReact: boolean;
+    canReply?: boolean;
 }) {
     const replies = message.threadReplies ?? [];
     return (
@@ -45,17 +58,40 @@ function MessageRow({
                 <p className="mt-0.5 text-sm leading-relaxed text-neutral-700 dark:text-neutral-300">
                     {message.text}
                 </p>
-                {(message.reactions?.length || replies.length > 0) && (
-                    <div className="mt-1.5 flex items-center gap-2">
-                        {message.reactions?.map((r) => (
-                            <span
+                {(message.reactions.length > 0 || replies.length > 0 || canReact) && (
+                    <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                        {message.reactions.map((r) => (
+                            <button
                                 key={r.emoji}
-                                className="rounded border border-neutral-200 bg-neutral-50 px-1.5 py-0.5 font-mono text-[10px] text-neutral-600 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-400"
+                                type="button"
+                                disabled={!canReact}
+                                onClick={() => onReact(message.id, r.emoji)}
+                                title={r.mine ? "Remove reaction" : "Add reaction"}
+                                className={`rounded border px-1.5 py-0.5 font-mono text-[10px] transition-colors disabled:cursor-default ${
+                                    r.mine
+                                        ? "border-neutral-900 bg-neutral-900 text-white dark:border-white dark:bg-white dark:text-neutral-950"
+                                        : "border-neutral-200 bg-neutral-50 text-neutral-600 hover:border-neutral-400 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-400"
+                                }`}
                             >
                                 {r.emoji} {r.count}
-                            </span>
+                            </button>
                         ))}
-                        {replies.length > 0 && (
+                        {canReact && (
+                            <span className="flex items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100">
+                                {QUICK_EMOJIS.map((emoji) => (
+                                    <button
+                                        key={emoji}
+                                        type="button"
+                                        onClick={() => onReact(message.id, emoji)}
+                                        title={`React ${emoji}`}
+                                        className="rounded px-1 text-xs hover:bg-neutral-200 dark:hover:bg-neutral-800"
+                                    >
+                                        {emoji}
+                                    </button>
+                                ))}
+                            </span>
+                        )}
+                        {replies.length > 0 && canReply && (
                             <button
                                 type="button"
                                 onClick={() => onOpenThread(message.id)}
@@ -68,17 +104,16 @@ function MessageRow({
                         )}
                     </div>
                 )}
-                <button
-                    type="button"
-                    onClick={() => onOpenThread(message.id)}
-                    className="mt-1 text-[11px] text-neutral-400 opacity-0 transition-opacity hover:text-neutral-800 group-hover:opacity-100 dark:hover:text-neutral-200"
-                >
-                    Reply in thread
-                </button>
+                {canReply && (
+                    <button
+                        type="button"
+                        onClick={() => onOpenThread(message.id)}
+                        className="mt-1 text-[11px] text-neutral-400 opacity-0 transition-opacity hover:text-neutral-800 group-hover:opacity-100 dark:hover:text-neutral-200"
+                    >
+                        Reply in thread
+                    </button>
+                )}
             </div>
-            <span className="sr-only">
-                {usersById.get(message.authorId)?.name ?? message.authorId}
-            </span>
         </div>
     );
 }
@@ -88,66 +123,104 @@ export function ChatView({
     messages,
     users,
     channelId,
+    currentUserId,
+    canWrite,
 }: {
     channels: ChatChannel[];
     messages: ChatMessage[];
     users: UserLite[];
     channelId: string;
+    currentUserId: string;
+    canWrite: boolean;
 }) {
+    const router = useRouter();
     const [draft, setDraft] = useState("");
-    const [localMessages, setLocalMessages] = useState<ChatMessage[]>([]);
-    const [localReplies, setLocalReplies] = useState<
-        Record<string, ChatMessage[]>
-    >({});
-    const [threadId, setThreadId] = useState<string | null>(null);
     const [threadDraft, setThreadDraft] = useState("");
+    const [threadId, setThreadId] = useState<string | null>(null);
+    const [error, setError] = useState<string | null>(null);
+    const [live, setLive] = useState<"connecting" | "live" | "reconnecting">("connecting");
+    const [pending, startTransition] = useTransition();
+    const refreshTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+    const scheduleRefresh = useCallback(() => {
+        if (refreshTimer.current) return;
+        refreshTimer.current = setTimeout(() => {
+            refreshTimer.current = null;
+            router.refresh();
+        }, 120);
+    }, [router]);
+
+    // SSE: любое изменение в канале (сообщение, реакция, прочтение)
+    // приходит через Postgres LISTEN/NOTIFY и обновляет серверные данные RSC.
+    useEffect(() => {
+        const es = new EventSource(
+            `/api/chat/stream?channelId=${encodeURIComponent(channelId)}`,
+        );
+        es.addEventListener("open", () => setLive("live"));
+        es.addEventListener("error", () => setLive("reconnecting"));
+        es.addEventListener("chat", () => scheduleRefresh());
+        return () => {
+            es.close();
+            if (refreshTimer.current) {
+                clearTimeout(refreshTimer.current);
+                refreshTimer.current = null;
+            }
+        };
+    }, [channelId, scheduleRefresh]);
+
+    useEffect(() => {
+        void markChannelReadAction({ channelId }).then((res) => {
+            if ("error" in res) setError(res.error);
+        });
+    }, [channelId]);
 
     const usersById = new Map(users.map((u) => [u.id, u]));
     const currentChannel = channels.find((c) => c.id === channelId);
-    const feed = [...messages, ...localMessages]
+    const feed = messages
         .filter((m) => m.channelId === channelId)
         .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
     const threadMessage = feed.find((m) => m.id === threadId);
-    const threadItems = threadMessage
-        ? [
-              ...(threadMessage.threadReplies ?? []),
-              ...(localReplies[threadMessage.id] ?? []),
-          ]
-        : [];
+    const threadItems = threadMessage?.threadReplies ?? [];
 
-    function sendMessage() {
+    function handleSendMessage() {
         const text = draft.trim();
-        if (!text) return;
-        setLocalMessages((prev) => [
-            ...prev,
-            {
-                id: `local-${Date.now()}`,
-                channelId,
-                authorId: users[0].id,
-                text,
-                createdAt: new Date().toISOString(),
-            },
-        ]);
+        if (!text || pending || !canWrite) return;
+        setError(null);
         setDraft("");
+        startTransition(async () => {
+            const res = await sendMessage({ channelId, text });
+            if ("error" in res) {
+                setError(res.error);
+                setDraft(text);
+            }
+        });
     }
 
-    function sendReply() {
+    function handleSendReply() {
         const text = threadDraft.trim();
-        if (!text || !threadId) return;
-        setLocalReplies((prev) => ({
-            ...prev,
-            [threadId]: [
-                ...(prev[threadId] ?? []),
-                {
-                    id: `local-reply-${Date.now()}`,
-                    channelId,
-                    authorId: users[0].id,
-                    text,
-                    createdAt: new Date().toISOString(),
-                },
-            ],
-        }));
+        if (!text || !threadMessage || pending || !canWrite) return;
+        setError(null);
         setThreadDraft("");
+        startTransition(async () => {
+            const res = await sendReply({
+                channelId,
+                parentId: threadMessage.id,
+                text,
+            });
+            if ("error" in res) {
+                setError(res.error);
+                setThreadDraft(text);
+            }
+        });
+    }
+
+    function handleReact(messageId: string, emoji: string) {
+        if (!canWrite || pending) return;
+        setError(null);
+        startTransition(async () => {
+            const res = await toggleReaction({ channelId, messageId, emoji });
+            if ("error" in res) setError(res.error);
+        });
     }
 
     return (
@@ -171,12 +244,25 @@ export function ChatView({
                                         : "text-neutral-600 hover:bg-neutral-200/60 dark:text-neutral-400 dark:hover:bg-neutral-800/60"
                                 }`}
                             >
-                                <Hash
-                                    size={14}
-                                    strokeWidth={1.5}
-                                    className="text-neutral-400"
-                                />
+                                {ch.visibility === "PRIVATE" ? (
+                                    <Lock
+                                        size={13}
+                                        strokeWidth={1.5}
+                                        className="text-neutral-400"
+                                    />
+                                ) : (
+                                    <Hash
+                                        size={14}
+                                        strokeWidth={1.5}
+                                        className="text-neutral-400"
+                                    />
+                                )}
                                 <span className="flex-1 truncate">{ch.name}</span>
+                                {!ch.canWrite && (
+                                    <span className="font-mono text-[9px] text-neutral-400">
+                                        RO
+                                    </span>
+                                )}
                                 {ch.unreadCount > 0 && (
                                     <span className="rounded bg-neutral-900 px-1.5 font-mono text-[10px] text-white dark:bg-white dark:text-neutral-950">
                                         {ch.unreadCount}
@@ -185,7 +271,15 @@ export function ChatView({
                             </Link>
                         );
                     })}
+                    {channels.length === 0 && (
+                        <p className="px-2 py-3 text-xs text-neutral-400">
+                            No channels available
+                        </p>
+                    )}
                 </nav>
+                <div className="border-t border-neutral-200 px-4 py-2 font-mono text-[10px] text-neutral-400 dark:border-neutral-800">
+                    {currentUserId.slice(0, 8)}
+                </div>
             </aside>
 
             <div className="flex min-w-0 flex-1 flex-col">
@@ -197,10 +291,21 @@ export function ChatView({
                     <span className="truncate text-xs text-neutral-500">
                         {currentChannel?.topic}
                     </span>
-                    <span className="ml-auto font-mono text-[10px] uppercase text-neutral-400">
-                        mock · SSE в Ф5
+                    <span className="ml-auto flex shrink-0 items-center gap-1.5 font-mono text-[10px] uppercase text-neutral-400">
+                        <span
+                            className={`h-1.5 w-1.5 rounded-full ${
+                                live === "live" ? "bg-emerald-500" : "bg-amber-500"
+                            }`}
+                        />
+                        {live === "live" ? "SSE live" : live}
                     </span>
                 </div>
+
+                {error && (
+                    <div className="shrink-0 border-b border-red-200 bg-red-50 px-5 py-2 text-xs text-red-700 dark:border-red-900 dark:bg-red-950/40 dark:text-red-300">
+                        {error}
+                    </div>
+                )}
 
                 <div className="flex-1 overflow-y-auto py-3">
                     {feed.map((message, index) => {
@@ -220,35 +325,42 @@ export function ChatView({
                                     </div>
                                 )}
                                 <MessageRow
-                                    message={{
-                                        ...message,
-                                        threadReplies: [
-                                            ...(message.threadReplies ?? []),
-                                            ...(localReplies[message.id] ?? []),
-                                        ],
-                                    }}
+                                    message={message}
                                     author={usersById.get(message.authorId)}
-                                    usersById={usersById}
                                     onOpenThread={setThreadId}
+                                    onReact={handleReact}
+                                    canReact={canWrite}
                                 />
                             </div>
                         );
                     })}
+                    {feed.length === 0 && (
+                        <p className="px-5 py-10 text-center text-xs text-neutral-400">
+                            No messages yet — start the conversation.
+                        </p>
+                    )}
                 </div>
 
                 <div className="shrink-0 border-t border-neutral-200 p-3 dark:border-neutral-800">
                     <div className="flex items-center gap-2 rounded-md border border-neutral-200 bg-neutral-50 px-3 py-2 dark:border-neutral-800 dark:bg-neutral-900/60">
                         <input
                             value={draft}
+                            disabled={!canWrite || pending}
                             onChange={(e) => setDraft(e.target.value)}
-                            onKeyDown={(e) => e.key === "Enter" && sendMessage()}
-                            placeholder={`Message #${currentChannel?.name ?? channelId}`}
-                            className="flex-1 bg-transparent text-sm text-neutral-900 outline-none placeholder:text-neutral-400 dark:text-neutral-100"
+                            onKeyDown={(e) =>
+                                e.key === "Enter" && !e.shiftKey && handleSendMessage()
+                            }
+                            placeholder={
+                                canWrite
+                                    ? `Message #${currentChannel?.name ?? channelId}`
+                                    : "Read-only channel"
+                            }
+                            className="flex-1 bg-transparent text-sm text-neutral-900 outline-none placeholder:text-neutral-400 disabled:cursor-not-allowed dark:text-neutral-100"
                         />
                         <button
                             type="button"
-                            onClick={sendMessage}
-                            disabled={!draft.trim()}
+                            onClick={handleSendMessage}
+                            disabled={!canWrite || pending || !draft.trim()}
                             title="Send"
                             className="rounded p-1 text-neutral-500 hover:text-neutral-900 disabled:opacity-40 dark:hover:text-neutral-100"
                         >
@@ -278,8 +390,10 @@ export function ChatView({
                             <MessageRow
                                 message={threadMessage}
                                 author={usersById.get(threadMessage.authorId)}
-                                usersById={usersById}
                                 onOpenThread={() => {}}
+                                onReact={handleReact}
+                                canReact={canWrite}
+                                canReply={false}
                             />
                         </div>
                         {threadItems.map((reply) => (
@@ -287,8 +401,10 @@ export function ChatView({
                                 key={reply.id}
                                 message={reply}
                                 author={usersById.get(reply.authorId)}
-                                usersById={usersById}
                                 onOpenThread={() => {}}
+                                onReact={handleReact}
+                                canReact={canWrite}
+                                canReply={false}
                             />
                         ))}
                         {threadItems.length === 0 && (
@@ -301,17 +417,18 @@ export function ChatView({
                         <div className="flex items-center gap-2 rounded-md border border-neutral-200 bg-white px-3 py-2 dark:border-neutral-800 dark:bg-neutral-900">
                             <input
                                 value={threadDraft}
+                                disabled={!canWrite || pending}
                                 onChange={(e) => setThreadDraft(e.target.value)}
                                 onKeyDown={(e) =>
-                                    e.key === "Enter" && sendReply()
+                                    e.key === "Enter" && !e.shiftKey && handleSendReply()
                                 }
-                                placeholder="Reply…"
-                                className="flex-1 bg-transparent text-sm text-neutral-900 outline-none placeholder:text-neutral-400 dark:text-neutral-100"
+                                placeholder={canWrite ? "Reply…" : "Read-only channel"}
+                                className="flex-1 bg-transparent text-sm text-neutral-900 outline-none placeholder:text-neutral-400 disabled:cursor-not-allowed dark:text-neutral-100"
                             />
                             <button
                                 type="button"
-                                onClick={sendReply}
-                                disabled={!threadDraft.trim()}
+                                onClick={handleSendReply}
+                                disabled={!canWrite || pending || !threadDraft.trim()}
                                 title="Reply"
                                 className="rounded p-1 text-neutral-500 hover:text-neutral-900 disabled:opacity-40 dark:hover:text-neutral-100"
                             >

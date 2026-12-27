@@ -152,13 +152,14 @@ Auth → Организации и роли → Права (visibility + Grant) 
     Совместимость проверена: peerDependencies next-auth@beta разрешают
     Next ^16 и React ^19; @auth/prisma-adapter НЕ нужен (Prisma 8,
     JWT-сессия + прямой запрос через db.orm.public.User).
-[ ] Ф2 — Организации и роли: Organization, Membership(role), приглашения
-    по токену, Server Actions.
-[ ] Ф3 — Реальные Board, Column, Card в Prisma 8: замена getMockBoard
+[x] Ф2 — Организации и роли: Organization, Membership(OWNER/ADMIN/MEMBER),
+    приглашения по токену (/invite/[token]), переключатель workspace,
+    Server Actions с проверкой роли на сервере.
+[x] Ф3 — Реальные Board, Column, Card в Prisma 8: замена getMockBoard
     на db.orm.public.Board... без изменения src/components/**.
-[ ] Ф4 — Права и шаринг: visibility + Grant + can(user, action, resource)
+[x] Ф4 — Права и шаринг: visibility + Grant + can(user, action, resource)
     как чистая функция + тесты Vitest ДО подключения к UI; подключение ShareDialog.
-[ ] Ф5 — Чат + SSE: Channel, Message, Reaction; SSE Route Handler +
+[x] Ф5 — Чат + SSE: Channel, Message, Reaction; SSE Route Handler +
     Postgres LISTEN/NOTIFY; непрочитанные.
 [ ] Ф6 — Уведомления, аудит (append-only activity log), файлы (S3/MinIO),
     поиск tsvector, курсорная пагинация.
@@ -236,20 +237,141 @@ pnpm prisma migration status # сверка БД с миграциями
     повторный email, логин new user; тестовый user удалён;
     pnpm lint = 0, tsc --noEmit = 0, pnpm build = успешно (Proxy, PPR).
 
-ЗАМЕТКИ ДЛЯ СЛЕДУЮЩЕЙ ФАЗЫ (Ф2 Организации и роли)
+[x] Ф2 — Организации и роли (2026-12-25, проверено end-to-end):
+    - Схема: enum member_role (OWNER/ADMIN/MEMBER) и invite_status
+      (PENDING/ACCEPTED/REVOKED, @@type("pg/text@1")); Organization
+      (slug @unique), Membership (@@unique([organizationId, userId])),
+      Invitation (token @unique, email, role, expiresAt, invitedById,
+      acceptedById). Миграция migrations/app/20261225T1640_add_organizations_and_invitations
+      (18 операций), pnpm prisma migration status = Up to date.
+    - pnpm db:seed идемпотентно создаёт «Acme Workspace» (slug acme) и
+      memberships: alice OWNER, bob ADMIN, carol MEMBER.
+    - src/lib/org.ts (DAL): ROLE_RANK/hasRole, getMembershipsForUser,
+      getActiveMembership (cookie tf_org), getSettingsData, actorRole,
+      getInvitationView (проверка статуса/срока/email вне рендера).
+    - src/app/(app)/settings/actions.ts: createOrganization, inviteMember,
+      acceptInvitation, changeMemberRole, removeMember, revokeInvitation,
+      switchOrganization. Каждая мутация: requireUser() + проверка роли
+      из БД; ADMIN не может выдавать OWNER/ADMIN; последний OWNER
+      не может быть понижен/удалён; приглашение принимается только
+      на совпадающий email и до expiresAt (7 дней).
+    - /settings: данные из PostgreSQL вместо моков (Shared with остаётся
+      моком до Ф4); /invite/[token]: страница принятия токена;
+      Sidebar: workspace-переключатель из БД через <details> + Server Action.
+    - Проверки (19/19): права MEMBER/ADMIN/OWNER, инвайт → принятие
+      токена → Membership, смена роли, отзыв приглашения, создание
+      организации, переключение tf_org, удаление участника, защита
+      последнего OWNER; pnpm lint = 0, tsc --noEmit = 0, pnpm build OK.
+
+[x] Ф3 — Реальные Board, Column, Card (2026-12-25, проверено end-to-end):
+    - Схема: Board(id, organizationId, name, slug @unique), Column(boardId,
+      title, position), Card(columnId, title, description, labels String[],
+      assigneeId, dueDate, position, commentsCount), back-relations и каскады.
+    - Миграции: 20261226T1026_add_boards_columns_cards (14 ops),
+      20261226T1027_add_board_slug (3 ops); pnpm prisma migration status = Up to date.
+    - pnpm db:seed идемпотентно создаёт 2 доски: Product Roadmap (slug product,
+      4 колонки, 5 карточек) и Marketing Q4 (slug marketing, 3 колонки,
+      1 карточка).
+    - src/lib/board.ts (DAL) + /boards/[boardId] и Sidebar читают PostgreSQL;
+      src/components/** не менялись (только пропсы из src/lib/types.ts).
+    - Проверки: HTTP /boards/product = 200 с реальными карточками и BOARD id,
+      Sidebar показывает обе доски из БД; pnpm lint = 0, tsc --noEmit = 0,
+      pnpm build = успешно.
+
+[x] Ф4 — Права и шаринг (2026-12-26, проверено end-to-end):
+    - Схема: enums board_visibility (PRIVATE/ORG/RESTRICTED) и grant_role
+      (VIEWER/MEMBER/ADMIN/OWNER), Board.visibility, Grant(boardId, userId,
+      role, @@unique([boardId, userId])), back-relations.
+    - Миграция 20261226T1031_add_board_visibility_and_grants (10 ops,
+      backfill Board.visibility = ORG через migration.ts),
+      pnpm prisma migration status = Up to date.
+    - src/lib/acl.ts: чистая функция can(subject, action, resource),
+      effectiveBoardRole, canAssignGrant (без БД/Next.js); тесты Vitest
+      src/lib/acl.test.ts (12 тестов) написаны и прошли ДО подключения к UI.
+    - src/lib/board.ts: getBoardAccess/getBoardForUser/getBoardSummaries/
+      getSharedWithData/permissionsFor — единая точка проверки read на сервере;
+      Sidebar и /settings получают только доступные пользователю данные.
+    - src/app/(app)/boards/actions.ts: createCard/updateCard/deleteCard/
+      moveCard/setBoardVisibility/addGrant/revokeGrant; каждая мутация =
+      requireUser() + getBoardAccess() + can()/canAssignGrant() + revalidatePath.
+    - UI подключён к БД: BoardClient (оптимистичный state, debounce patch,
+      error-баннер), ShareDialog (visibility + grants, роли по canAssignRoles),
+      BoardView/Column/CardDrawer (read-only для VIEWER, скрытие Share без прав),
+      /settings «Shared with» из getSharedWithData + revokeGrant.
+    - pnpm db:seed идемпотентно проставляет visibility и демо-гранты:
+      Product Roadmap ORG (alice OWNER, bob ADMIN, carol VIEWER),
+      Marketing Q4 PRIVATE (alice OWNER, bob MEMBER).
+    - Проверки: 12/12 Vitest, 32/32 HTTP/RSC-сценария прав и CRUD в psql
+      (отказ на PRIVATE/RESTRICTED, VIEWER read-only, запрет выдачи роли
+      выше собственной и изменения чужого OWNER-гранта, card CRUD + move
+      с сохранением position, grant → revoke → потеря доступа),
+      pnpm lint = 0, tsc --noEmit = 0, pnpm build = успешно.
+
+[x] Ф5 — Чат + SSE (2026-12-27, проверено end-to-end):
+    - Схема: enums channel_visibility (ORG/PRIVATE), channel_role
+      (VIEWER/MEMBER), Channel(organizationId, slug, name, topic, visibility),
+      ChannelMember(channelId, userId, role, @@unique), Message(self-relation
+      "Thread": parentId/replies), Reaction(messageId, userId, emoji, @@unique),
+      ReadState(channelId, userId, lastReadAt, @@unique), back-relations.
+    - Миграция 20261226T1253_add_chat_channels_messages_reactions (30 ops),
+      storageHash fb2610a..., pnpm prisma migration status = Up to date.
+    - src/lib/chat-acl.ts: чистая функция canChannel(subject, action, resource)
+      (организация → MEMBER, явный грант, OWNER break-glass, PRIVATE только
+      явный ChannelMember, channel:write требует MEMBER); 5 тестов Vitest
+      src/lib/chat-acl.test.ts прошли ДО подключения к UI.
+    - src/lib/events.ts: publishChatEvent() через отдельный pg.Pool
+      pg_notify("teamflow_chat_events", JSON), subscribeChatEvents() держит
+      выделенный pg.Client с LISTEN и фильтрует по организации/ACL.
+    - src/lib/chat.ts: getChannelAccess/getChannelSummaries/getChatData/
+      markChannelRead — единая точка доступа и счётчика непрочитанных
+      (топ-level сообщения других авторов после lastReadAt).
+    - src/app/api/chat/stream/route.ts: SSE (text/event-stream, no-transform,
+      X-Accel-Buffering: no), 401 без сессии, 404 без доступа, повторная
+      проверка ACL на каждое событие, heartbeat 20с, закрытие по abort.
+      При cacheComponents: true запрещены экспорты dynamic и runtime.
+    - src/app/(app)/chat/actions.ts: sendMessage/sendReply/toggleReaction/
+      markChannelReadAction — requireUser + getChannelAccess +
+      canChannelAction("channel:write") + publishChatEvent + revalidatePath.
+      reply допускается только на корневое сообщение своего канала.
+    - UI: ChatView (EventSource → router.refresh(), SSE live-индикатор,
+      треды, реакции, read-only), /chat/[channelId] внутри <Suspense>,
+      SidebarLinks/Sidebar с каналами и бейджами непрочитанных, Breadcrumbs.
+    - pnpm db:seed идемпотентно создаёт #general, #product (carol VIEWER),
+      #engineering (PRIVATE: alice/bob), сообщения, треды, реакции.
+    - Проверки: 17/17 Vitest, 28/28 HTTP/RSC/SSE/ACL-сценария (отказ carol
+      на PRIVATE и write, read-only VIEWER, сообщения/треды/реакции в psql,
+      unread → 0, SSE 401/404 и живая доставка между пользователями),
+      pnpm lint = 0, tsc --noEmit = 0, pnpm build = успешно.
+
+ЗАМЕТКИ ДЛЯ СЛЕДУЮЩЕЙ ФАЗЫ (Ф6 Уведомления, аудит, файлы)
 - При cacheComponents: true любой usePathname()/params/cookies()/connection()
   в клиентском или серверном компоненте должен быть внутри <Suspense>
   (или export const instant = false на сегменте).
+- react-hooks/purity запрещает Date.now()/new Date() при рендере компонента:
+  вычислять сроки и проверять время в DAL/Server Action, а не в JSX.
 - Streaming-ответ с notFound() внутри <Suspense> отдаёт HTTP 200 с
-  404-содержимым; если нужен точный статус 404 — instant = false.
+  404-содержимым («404: This page could not be found»); если нужен точный
+  статус 404 — instant = false. Для проверки отказа по ACL достаточно
+  отсутствия данных доски в HTML + наличия 404-заглушки.
 - Гидратация DnD: <DndContext> обязан получать стабильный id
   (`id={`dnd-${board.id}`}`), иначе @dnd-kit/utilities.useUniqueId
-  использует модульный счётчик (DndDescribedBy-0/1) и SSR/клиент
-  расходятся в aria-describedby на карточках.
+  использует модульный счётчик и SSR/клиент расходятся в aria-describedby.
 - После pnpm contract:emit перезапускать pnpm dev: Turbopack кеширует
-  импорт contract.json, иначе authorize() видит старые колонки
-  (признак: в SQL нет passwordHash, логин падает с CredentialsSignin).
+  импорт contract.json, иначе authorize() видит старые колонки.
+- Для добавления обязательной колонки в непустую таблицу:
+  migration plan --backfill Model.field, затем заполнить check/run в
+  migration.ts через postgres({ contract: contractFromJson<End>(endContract) }).sql
+  с PascalCase именем модели (db.public.Board, не board), перегенерировать
+  ops.json командой node migrations/app/<dir>/migration.ts → pnpm db:migrate.
 - Docker Desktop после ребута поднимать: Docker Desktop.exe из
   %LOCALAPPDATA%\Programs\DockerDesktop, затем pnpm db:up.
-- Следующий шаг: Ф2 — Organization, Membership(role), приглашения по токену,
-  Server Actions; все мутации проверяют requireUser() на сервере.
+- Prisma 8 фильтр IN: `.where((q, tools) => tools.fns.in(q.channelId, ids))`
+  (не `f.in`, не `{ channelId: { in: [...] } }`).
+- В UI-DTO чата `ChatChannel.id` и `ChatMessage.channelId` обязаны быть
+  одним ключом (slug): БД-ID сообщений из другой таблицы не совпадут со
+  slug канала и фильтр ленты окажется пустым.
+- PowerShell 5.1 читает .ps1 без BOM как ANSI: проверочные скрипты держать
+  в ASCII; длинный заголовок Cookie (>700 символов) надёжно передавать
+  через WebSession или файл для Node fetch, а не аргументом/Headers.
+- Следующий шаг: Ф6 — уведомления, append-only аудит, файлы (S3/MinIO),
+  tsvector-поиск, курсорная пагинация.
